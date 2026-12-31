@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>회계 러너즈</title>
+<style>
+:root{--bg:#eef5ee;--card:#fff;--ink:#17352a;--line:#b9d4c1;--debit:#1f5fbf;--credit:#c8353f;--go:#17714f}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:system-ui,"Malgun Gothic",sans-serif;background:var(--bg);color:var(--ink);word-break:keep-all}
+#app{max-width:480px;margin:auto;min-height:100dvh;padding:16px;display:flex;flex-direction:column;gap:12px}
+#app.host{max-width:1100px}
+h1{font-size:28px;border-bottom:4px double var(--credit);padding-bottom:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+button,input,select{font:inherit;font-size:18px;border-radius:10px;border:2px solid var(--line);padding:14px;width:100%;background:var(--card);color:var(--ink)}
+button{font-weight:700;cursor:pointer;touch-action:manipulation;user-select:none}
+button.go{background:var(--go);border-color:var(--go);color:#fff}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.hud{display:flex;justify-content:space-between;font-weight:800;font-size:18px}
+/* 달리기 장면: 저해상도 캔버스를 확대해 픽셀 아트로 표현 */
+#track{flex:1;min-height:300px;position:relative;border:4px solid var(--ink);border-radius:14px;overflow:hidden;box-shadow:0 5px 0 var(--ink)}
+#cv{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:bottom}
+.hud{background:#3b2a78;color:#ffe45c;padding:10px 14px;border-radius:12px;border:3px solid #ffe45c}
+.bar{height:14px;background:#fff;border:3px solid var(--ink);border-radius:8px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(#8dff6a,#23b14d)}
+button{box-shadow:0 4px 0 rgba(23,53,42,.35)}button:active{transform:translateY(3px);box-shadow:none}
+#run{background:#ff5a5f;border-color:#8f1d2c;color:#fff}
+#run{height:130px;font-size:30px}
+.entry{margin-top:12px;padding:12px;background:var(--bg);border-left:4px solid var(--debit);font-weight:700;line-height:1.8}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:center}
+#qr img,#qr canvas{margin:12px auto;max-width:100%}
+.big{font-size:44px;font-weight:900;text-align:center;letter-spacing:4px}
+/* 만화풍 공통 테마 */
+body{background:linear-gradient(#8fd3ff,#fff3c4) fixed;color:#2a1a3a}
+h1{text-align:center;color:#fff;border:0;font-size:34px;-webkit-text-stroke:7px #2a1a3a;paint-order:stroke fill;text-shadow:0 5px 0 #2a1a3a}
+.card,input,select,button{border:3px solid #2a1a3a;border-radius:18px}
+.card{box-shadow:0 6px 0 #2a1a3a;background:#fffdf4}
+button{box-shadow:0 5px 0 #2a1a3a}button.go{background:#ff8a1f;border-color:#2a1a3a}
+#pt{width:100%;max-height:24dvh;object-fit:contain;background:#7fd0ff;border:3px solid #2a1a3a;border-radius:18px;box-shadow:0 6px 0 #2a1a3a}
+[data-i]{text-align:left}[data-i]:before{content:"●";margin-right:12px;font-size:22px}
+[data-i="0"]{background:#ffe0e3}[data-i="1"]{background:#dcecff}[data-i="2"]{background:#dcf7d8}[data-i="3"]{background:#fff0b8}
+#track{flex:none;width:100%;aspect-ratio:3/4;max-height:62dvh;min-height:0;background:#cdeafd}
+#cv{object-fit:contain;object-position:center}#run{height:100px}
+.pets{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.pets button{font-size:14px;padding:10px 0}.pets .on{background:#ffd23f}
+#jump{height:110px;font-size:28px;background:#ff5a5f;color:#fff}#track{max-height:60dvh}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+/* ===== 1. 설정 (여기만 바꾸면 됩니다) =====
+   Firebase 콘솔의 firebaseConfig 값을 따옴표 안에 넣으세요. apiKey가 비어 있으면 로컬 테스트 모드.
+   보안 규칙은 database.rules.json 파일을 사용합니다. */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAAtq_DLJHMYQ-zVHPpmCG1XKJ8K8E1pnE",
+  authDomain: "accoungting-runner.firebaseapp.com",
+  databaseURL: "https://accoungting-runner-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "accoungting-runner",
+  appId: "1:589102980182:web:415995bcd58e7a116c6ff7"
+};
+
+/* ===== 2. 문제 ===== */
+// 직접 만든 문제: [단계,'L'또는'R',문제,보기1,보기2,보기3,보기4,정답번호(1~4),해설]
+// 한 단계에 10문제 이상 넣으면 그 단계의 예시 문제를 대신합니다.
+const CUSTOM = [];
+
+const Q = {1:[],2:[],3:[],4:[],5:[]};
+const add=(s,q,c,a,e)=>Q[s].push({id:`s${s}-${Q[s].length}`,p:Q[s].length%2?'R':'L',q,c,a,e});
+const shuffle=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(v=>v[1]);
+
+// 1단계: 거래의 8요소 + 자산·부채
+[['자산의 증가','차변'],['자산의 감소','대변'],['부채의 증가','대변'],['부채의 감소','차변'],['자본의 증가','대변'],['자본의 감소','차변'],['수익의 발생','대변'],['비용의 발생','차변']]
+ .forEach(([t,a])=>add(1,`'${t}'는 분개할 때 어느 쪽에 기록할까?`,['차변','대변'],a,`${t}는 ${a}에 기록해요.`));
+[['자산','현금 보통예금 당좌예금 외상매출금 받을어음 미수금 단기대여금'],['부채','외상매입금 지급어음 미지급금 단기차입금']]
+ .forEach(([t,s])=>s.split(' ').forEach(n=>add(1,`'${n}'은(는) 어느 요소의 계정일까?`,['자산','부채'],t,`${n}: ${t} 계정`)));
+// 2단계: 수익·비용
+[['수익','상품매출 이자수익 임대료 수수료수익 배당금수익 잡이익 유형자산처분이익'],['비용','상품매출원가 급여 임차료 이자비용 보험료 통신비 여비교통비 수도광열비 광고선전비 소모품비 복리후생비 운반비 세금과공과 잡손실']]
+ .forEach(([t,s])=>s.split(' ').forEach(n=>add(2,`'${n}'은(는) 수익일까, 비용일까?`,['수익','비용'],t,`${n}: ${t} 계정`)));
+// 3단계: 5요소 + 계정 설명  (계정|요소|설명)
+const ACC=`현금|자산|지폐, 동전, 타인발행수표 등
+당좌예금|자산|당좌수표를 발행하려고 은행에 맡긴 예금
+외상매출금|자산|상품을 외상으로 팔고 받을 돈
+미수금|자산|상품이 아닌 것을 팔고 아직 못 받은 돈
+받을어음|자산|상품을 팔고 약속어음을 받아 생긴 채권
+단기대여금|자산|1년 이내에 돌려받기로 하고 빌려준 돈
+건물|자산|영업에 쓰려고 보유한 사옥이나 창고
+비품|자산|영업에 사용하는 책상, 컴퓨터 등
+외상매입금|부채|상품을 외상으로 사고 갚을 돈
+미지급금|부채|상품이 아닌 것을 외상으로 사고 갚을 돈
+단기차입금|부채|1년 이내에 갚기로 하고 빌린 돈
+자본금|자본|기업주가 사업에 출자한 금액
+이자수익|수익|예금이나 대여금에서 받은 이자
+임대료|수익|건물 등을 빌려주고 받은 대가
+임차료|비용|건물 등을 빌려 쓰고 낸 대가
+급여|비용|종업원에게 지급한 근로의 대가
+광고선전비|비용|상품 홍보에 쓴 비용
+이자비용|비용|빌린 돈에 대해 낸 이자`.split('\n').map(l=>l.split('|'));
+ACC.forEach(([n,t,d])=>{
+ add(3,`'${n}'은(는) 5요소 중 무엇일까?`,['자산','부채','자본','수익','비용'].filter(x=>x!==t).slice(0,3).concat(t),t,`${n}: ${t}`);
+ add(3,`설명에 맞는 계정은?\n“${d}”`,[n,...shuffle(ACC.filter(x=>x[0]!==n)).slice(0,3).map(x=>x[0])],n,`${n}: ${d}`);
+});
+// 4단계: 거래|차/대|정답|오답들|해설
+`상품 ₩300,000을 외상으로 매입하다.|대|외상매입금|미지급금,지급어음,외상매출금|상품의 외상대금은 외상매입금
+상품 ₩200,000을 현금으로 매입하다.|차|상품|상품매출,비품,상품매출원가|매입한 상품은 상품(자산)
+상품 ₩500,000을 외상으로 매출하다.|대|상품매출|상품,외상매출금,미수금|매출액은 상품매출(수익)
+상품 ₩400,000을 외상으로 매출하다.|차|외상매출금|미수금,받을어음,외상매입금|상품의 외상대금은 외상매출금
+업무용 컴퓨터를 외상으로 구입하다.|대|미지급금|외상매입금,단기차입금,지급어음|상품이 아니면 미지급금
+업무용 책상을 현금으로 구입하다.|차|비품|상품,소모품비,건물|업무용 책상은 비품
+은행에서 6개월 만기로 현금을 빌리다.|대|단기차입금|단기대여금,미지급금,자본금|빌린 돈은 차입금
+거래처에 3개월 만기로 현금을 빌려주다.|차|단기대여금|단기차입금,미수금,외상매출금|빌려준 돈은 대여금
+현금을 출자하여 영업을 시작하다.|대|자본금|단기차입금,상품매출,현금|출자액은 자본금
+종업원 급여를 현금으로 지급하다.|차|급여|미지급금,복리후생비,현금|비용의 발생은 차변
+사무실 월세를 현금으로 지급하다.|차|임차료|임대료,보험료,이자비용|빌려 쓴 대가는 임차료
+외상매입금을 당좌수표를 발행해 갚다.|대|당좌예금|현금,지급어음,보통예금|당좌수표 발행은 당좌예금 감소
+상품을 매입하고 약속어음을 발행하다.|대|지급어음|받을어음,외상매입금,미지급금|발행한 어음은 지급어음
+상품을 매출하고 약속어음을 받다.|차|받을어음|지급어음,외상매출금,미수금|받은 어음은 받을어음
+차입금의 이자를 현금으로 지급하다.|차|이자비용|이자수익,단기차입금,수수료수익|낸 이자는 이자비용
+사용하던 비품을 원가에 외상으로 처분하다.|차|미수금|외상매출금,받을어음,비품|상품이 아니면 미수금
+전화요금을 보통예금에서 납부하다.|차|통신비|수도광열비,세금과공과,여비교통비|전화요금은 통신비`
+.split('\n').forEach(l=>{const[q,s,a,w,e]=l.split('|');add(4,`${q}\n${s}변에 들어갈 계정은?`,[a,...w.split(',')],a,e)});
+;
+// 5단계: 상황|결산 분개(빈칸 하나)|정답|오답들(;)|해설
+String.raw`10/1 1년치 임대료 ₩1,200,000을 현금으로 받고 수익 처리했다.|(차) 임대료 900,000\n(대) ______ 900,000|선수임대료|미수임대료;임대료;선급임차료|다음 해 9개월분은 선수임대료
+10/1 1년치 임대료 ₩1,200,000을 현금으로 받고 수익 처리했다.|(차) 임대료 ______\n(대) 선수임대료 ______|900,000|300,000;1,200,000;1,000,000|1,200,000 × 9/12
+10/1 1년치 보험료 ₩120,000을 지급하고 비용 처리했다.|(차) ______ 90,000\n(대) 보험료 90,000|선급보험료|미지급보험료;선수수익;보험료|미경과분은 선급보험료
+9/1 1년치 보험료 ₩240,000을 지급하고 비용 처리했다.|(차) 선급보험료 ______\n(대) 보험료 ______|160,000|80,000;240,000;180,000|240,000 × 8/12
+당기 임차료 ₩50,000이 아직 지급되지 않았다.|(차) 임차료 50,000\n(대) ______ 50,000|미지급임차료|선급임차료;미수임대료;선수임대료|미지급 비용은 부채
+당기 이자 ₩30,000을 아직 받지 못했다.|(차) ______ 30,000\n(대) 이자수익 30,000|미수이자|선수이자;미지급이자;선급이자|미수 수익은 자산
+당기 급여 ₩80,000이 아직 지급되지 않았다.|(차) 급여 80,000\n(대) ______ 80,000|미지급급여|선급금;복리후생비;급여|미지급 비용은 부채
+비용 처리한 소모품 중 ₩30,000이 남았다.|(차) 소모품 30,000\n(대) ______ 30,000|소모품비|소모품;현금;비품|남은 만큼 비용을 줄여요
+자산 처리한 소모품 ₩200,000 중 ₩50,000이 남았다.|(차) 소모품비 ______\n(대) 소모품 ______|150,000|50,000;200,000;250,000|사용액 = 200,000 - 50,000
+상품 ₩800,000 중 ₩200,000이 남았다. (기초 재고 없음)|(차) 상품매출원가 ______\n(대) 상품 ______|600,000|800,000;200,000;1,000,000|팔린 원가 = 800,000 - 200,000
+판매된 상품의 원가 ₩600,000을 대체한다.|(차) ______ 600,000\n(대) 상품 600,000|상품매출원가|상품매출;상품;소모품비|팔린 원가는 상품매출원가
+건물의 당기 감가상각비를 간접법으로 처리한다.|(차) 감가상각비 500,000\n(대) ______ 500,000|감가상각누계액|건물;감가상각비;대손충당금|간접법은 누계액 사용
+비품 원가 ₩2,200,000, 잔존가치 ₩200,000, 내용연수 5년 (정액법)|(차) 감가상각비 ______\n(대) 감가상각누계액 ______|400,000|440,000;200,000;2,000,000|(2,200,000 - 200,000) ÷ 5
+외상매출금 ₩1,000,000의 1% 대손 예상, 대손충당금 잔액 ₩3,000|(차) 대손상각비 ______\n(대) 대손충당금 ______|7,000|10,000;3,000;13,000|10,000 - 3,000
+기말에 인출금 잔액을 정리한다.|(차) 자본금 100,000\n(대) ______ 100,000|인출금|현금;자본금;단기대여금|인출금은 자본금에서 차감`
+.replace(/\\n/g,'¶').split('\n').forEach(l=>{const[s,j,a,w,e]=l.split('|');add(5,s,[a,...w.split(';')],a,e);Q[5].at(-1).j=j.replace(/¶/g,'\n')});
+
+for(let s=1;s<=5;s++){const m=CUSTOM.filter(r=>r[0]===s);
+ if(m.length>=10)Q[s]=m.map((r,i)=>{const c=r.slice(3,7);return{id:`c${s}-${i}`,p:r[1],q:r[2],c,a:c[r[7]-1],e:r[8]}});}
+
+/* ===== 3. 저장소: Local / Firebase 가 같은 함수 사용 ===== */
+const rand=()=>Math.random().toString(36).slice(2,10);
+const Local={
+ async login(){let u=sessionStorage.arUid||(sessionStorage.arUid=rand());return u},
+ read(id){return JSON.parse(localStorage.getItem('ar_s_'+id)||'null')},
+ save(id,d){localStorage.setItem('ar_s_'+id,JSON.stringify(d))},
+ async create(id,meta){this.save(id,{meta})},
+ watch(id,cb){const f=()=>cb(this.read(id));f();setInterval(f,1000)},
+ async put(id,kind,uid,v){const d=this.read(id);if(d?.meta.status!=='open')throw 0;
+  d[kind]=d[kind]||{};if(kind==='results'&&d[kind][uid])throw 0;d[kind][uid]=v;this.save(id,d)},
+ async close(id){const d=this.read(id);if(d)this.save(id,{meta:{...d.meta,status:'closed'}})} // 학번·이름 삭제
+};
+const Fire={
+ init(){firebase.initializeApp(FIREBASE_CONFIG);this.db=firebase.database();this.auth=firebase.auth()},
+ async login(teacher){
+  await new Promise(r=>{const off=this.auth.onAuthStateChanged(()=>{off();r()})});
+  if(teacher){if(!this.auth.currentUser?.email)await this.auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())}
+  else if(!this.auth.currentUser)await this.auth.signInAnonymously();
+  return this.auth.currentUser.uid},
+ ref(p){return this.db.ref('sessions/'+p)},
+ create(id,meta){return this.ref(id).set({meta})},
+ watch(id,cb){this.ref(id).on('value',s=>cb(s.val()),e=>alert('읽기 실패: '+e.message))},
+ put(id,kind,uid,v){return this.ref(`${id}/${kind}/${uid}`).set(v)},
+ // 마감과 동시에 학생 정보(players, results)를 한 번에 삭제
+ close(id){return this.ref(id).update({'meta/status':'closed',players:null,results:null})}
+};
+const LOCAL=!FIREBASE_CONFIG.apiKey, DB=LOCAL?Local:Fire;
+if(!LOCAL)Fire.init();
+
+/* ===== 4. 공통 ===== */
+const app=document.getElementById('app'), $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const sec=ms=>(ms/1000).toFixed(1)+'초';
+function table(res){
+ const r=Object.values(res||{}).sort((a,b)=>b.score-a.score||a.timeMs-b.timeMs||b.accuracy-a.accuracy);
+ return `<table><tr><th>순위</th><th>학번·이름</th><th>점수</th><th>시간</th><th>정확도</th></tr>${r.map((x,i)=>
+ `<tr><td>${['🥇','🥈','🥉'][i]||i+1}</td><td>${esc(x.studentNo)} ${esc(x.name)}</td><td>${+x.score}</td><td>${sec(x.timeMs)}</td><td>${+x.accuracy}%</td></tr>`).join('')}</table>`;
+}
+
+/* ===== 5. 교사 화면 ===== */
+function teacher(){
+ app.className='host';
+ app.innerHTML=`<h1>회계 러너즈 교사용</h1>${LOCAL?'<p>로컬 테스트 모드 (이 브라우저 안에서만 연동)</p>':''}
+ <div class="card"><select id="stage">${['거래 8요소·자산/부채','수익·비용','5요소·계정 설명','거래 분개','결산'].map((t,i)=>`<option value="${i+1}">${i+1}단계 ${t}</option>`).join('')}</select>
+ <button class="go" id="start" style="margin-top:10px">수업 시작</button></div>`;
+ $('start').onclick=async()=>{try{
+  const stage=+$('stage').value, uid=await DB.login(true), id=rand().slice(0,6).toUpperCase();
+  await DB.create(id,{stage,status:'open',hostUid:uid});
+  localStorage.arHost=id; host(id);
+ }catch(e){alert('시작 실패: '+(e.message||e))}};
+ // 새로고침해도 진행 중인 수업을 이어서 관리
+ if(localStorage.arHost)DB.login(true).then(()=>host(localStorage.arHost)).catch(()=>{});
+}
+function host(id){
+ const url=location.href.split(/[?#]/)[0]+'?session='+id; let last={},closed=false;
+ app.innerHTML=`<h1>세션 ${id}</h1><div class="card"><div id="qr"></div><input readonly value="${esc(url)}">
+ <div class="row" style="margin-top:10px"><button id="open">${LOCAL?'이 화면에서 학생 테스트':'학생 화면 새 탭'}</button><button class="go" id="end">교시 종료</button></div></div>
+ <div class="card"><p id="count"></p><div id="rank"></div></div>`;
+ new QRCode($('qr'),{text:url,width:260,height:260});
+ $('open').onclick=()=>{
+  if(!LOCAL)return window.open(url,'_blank','noopener');
+  // 로컬 테스트: 새 탭(팝업) 없이 같은 화면에서 학생으로 진행
+  app.className='';
+  const back=document.createElement('button');
+  back.textContent='교사 화면으로 돌아가기';
+  back.style.cssText='display:block;max-width:448px;margin:0 auto 16px';
+  back.onclick=()=>location.reload();
+  document.body.appendChild(back);
+  student(id);
+ };
+ $('end').onclick=async()=>{
+  if(!confirm('마감하면 저장된 학번·이름과 점수가 삭제됩니다. 마감할까요?'))return;
+  closed=true; const final=table(last);
+  try{await DB.close(id)}catch(e){closed=false;return alert('마감 실패: '+e.message)}
+  delete localStorage.arHost;
+  app.innerHTML=`<h1>최종 순위</h1><p>저장된 학생 정보를 삭제했어요. 이 화면을 벗어나면 순위를 다시 볼 수 없어요.</p><div class="card">${final}</div><button class="go" onclick="location.reload()">새 교시 준비</button>`;
+ };
+ DB.watch(id,d=>{if(closed||!d||!$('count'))return;last=d.results||{};
+  $('count').textContent=`접속 ${Object.keys(d.players||{}).length}명 / 완주 ${Object.keys(last).length}명`;
+  $('rank').innerHTML=table(last)});
+}
+
+/* ===== 장면 그리기: 픽셀 마을 지도 + 동물 캐릭터 ===== */
+let PET=5;
+const PETS=[['강아지','#d99a5b'],['고양이','#ff9f43'],['토끼','#ffffff'],['햄스터','#f4c27a'],['새','#5cc8ff'],['늑대와 소녀','#f4f8ff']];
+// 배경 장면: 0 낮의 눈숲, 1 노을 숲, 2 얼음 동굴
+function scenery(x,zone,d,far=100){
+ const R=(c,a,b,w,h)=>{x.fillStyle=c;x.fillRect(a,b,w,h)};
+ const P=(c,...v)=>{x.fillStyle=c;x.beginPath();x.moveTo(v[0],v[1]);for(let i=2;i<v.length;i+=2)x.lineTo(v[i],v[i+1]);x.closePath();x.fill()};
+ const C=(c,a,b,r)=>{x.fillStyle=c;x.beginPath();x.arc(a,b,r,0,7);x.fill()};
+ const Y=96,cave=zone===2;
+ [['#6fb7ee','#9fd2f7','#cdeafd','#eef8ff'],['#4a3b7c','#a4578f','#f08a76','#ffd29a'],['#081a33','#0e2b4f','#154070','#1f5c92']][zone].forEach((c,i)=>R(c,0,i*24,180,25));
+ if(!cave){C('#fff6c9',140,30,11);P('#b9cfe8',0,Y,35,44,70,Y);P('#a3bcdc',45,Y,108,34,170,Y);P('#fff',24,59,35,44,46,59);P('#fff',92,53,108,34,124,53)}
+ R(cave?'#5f9fc8':'#f4faff',0,Y,180,144);
+ P(cave?'#9fd8f2':'#d3e4f5',84,Y,96,Y,170,240,10,240);
+ for(let i=0;i<9;i++){const z=((i-d)%9+9)%9+1;R(cave?'#c9efff':'#b7cee8',90-55/z,Y+140/z,110/z,4/z)}
+ // 길 양옆: 먼 것부터 그려 원근감 표현
+ [...Array(9).keys()].map(i=>({i,z:((i*1.13-d)%10.17+10.17)%10.17+.8})).sort((a,b)=>b.z-a.z).forEach(({i,z})=>{
+  x.globalAlpha=Math.max(.35,Math.min(1,1.5-z*.11));
+  [-1,1].forEach(side=>[[175,0],[95,i%2]].forEach(([off,skip])=>{if(skip)return;
+   const a=90+side*(off+(i*13+side*7)%23)/z,b=Y+140/z,k=(2.3+(i%3)*.35)/z;
+   if(cave){P('#2f6f9f',a-22*k,b,a-4*k,b-70*k,a+22*k,b);P('#7fd0f5',a-12*k,b,a-4*k,b-70*k,a+4*k,b);P('#bfeeff',a+6*k,b,a+17*k,b-34*k,a+24*k,b);
+    P('#9fdcf7',a-12*k,b-135*k,a,b-135*k,a-5*k,b-95*k)}
+   else{R('#6b4630',a-3*k,b-10*k,6*k,10*k);
+    [0,1,2].forEach(n=>{const t=b-(8+n*15)*k,w=(24-n*5)*k;P(zone?'#1f4a55':'#2d7060',a-w,t,a,t-28*k,a+w,t);P('#fff',a-w*.45,t-16*k,a,t-28*k,a+w*.45,t-16*k,a,t-13*k)})}
+  }));
+ });
+ x.globalAlpha=1;
+ // 지도를 든 해골 (마지막 구간에서 가까워짐)
+ if(far<100){const z=1.2+far/16,k=1.7/z,a=90+20/z,b=Y+140/z,L=(w,...v)=>{x.strokeStyle='#f4f0dc';x.lineWidth=w*k;x.lineCap='round';x.beginPath();x.moveTo(a+v[0]*k,b+v[1]*k);x.lineTo(a+v[2]*k,b+v[3]*k);x.stroke()};
+  L(5,-4,-16,-18,-2);L(5,4,-16,18,-4);L(6,0,-16,0,-38);[-32,-26,-20].forEach(y=>L(3,-10,y,10,y));L(4,-9,-32,-22,-22);L(4,9,-32,24,-30);
+  C('#f4f0dc',a,b-50*k,12*k);[-5,5].forEach(e=>C('#22303f',a+e*k,b-51*k,3.2*k));
+  R('#f2d99a',a+18*k,b-42*k,28*k,22*k);P('#c8353f',a+34*k,b-36*k,a+40*k,b-24*k,a+28*k,b-24*k)}
+}
+const Scene={dist:0,target:0,fever:false,zone:0,fall:0,
+ // 동물 캐릭터. (cx,by)=발 위치, k=크기
+ pet(x,cx,by,k,type,step=0,mood='happy',back=false){
+  if(type===5){this.girl(x,cx-13*k,by,k,step,mood,back);this.pet(x,cx+20*k,by+2,k*.72,6,-step,mood,back);return}
+  const col=type===6?'#f4f8ff':PETS[type][1];
+  x.save();x.translate(cx,by);x.scale(k,k);x.lineWidth=1.8;x.strokeStyle='#33202a';x.lineCap=x.lineJoin='round';
+  const O=(c,a,b,rx,ry=rx,rot=0)=>{x.fillStyle=c;x.beginPath();x.ellipse(a,b,rx,ry,rot,0,7);x.fill();x.stroke()};
+  const T=(c,...v)=>{x.fillStyle=c;x.beginPath();x.moveTo(v[0],v[1]);x.lineTo(v[2],v[3]);x.lineTo(v[4],v[5]);x.closePath();x.fill();x.stroke()};
+  O(col,-7,-3-Math.max(0,step)*5,6,4);O(col,7,-3-Math.max(0,-step)*5,6,4);
+  if(type===1)O(col,15,-14,3,10,.7); else if(type===4)T('#2f8fd0',10,-14,24,-20,20,-8); else O(col,13,-11,type===0?4:5);
+  O(col,0,-13,13,12);O('#fff6e6',0,-11,8,8);
+  const up=mood==='win'?-9:0;
+  [-1,1].forEach(i=>O(col,i*13,-15+up+i*step*3,type===4?5:4,type===4?9:6,i*(up?2.3:.4)));
+  if(type===2){O(col,-8,-57,5.5,15,-.15);O(col,8,-57,5.5,15,.15);O('#ffb3c1',-8,-57,2,10,-.15);O('#ffb3c1',8,-57,2,10,.15)}
+  if(type===1||type===6){T(col,-18,-36,-16,-56,-3,-49);T(col,18,-36,16,-56,3,-49)}
+  if(type===3){O(col,-13,-48,6.5);O(col,13,-48,6.5);O('#ffb3c1',-13,-48,3);O('#ffb3c1',13,-48,3)}
+  O(col,0,-34,19,17);
+  if(type===0){O('#8a5230',-18,-37,6.5,13,.35);O('#8a5230',18,-37,6.5,13,-.35)}
+  if(type===4){T(col,-4,-49,1,-60,5,-49)}
+  if(type===3){O('#fff6e6',-9,-27,8,7);O('#fff6e6',9,-27,8,7)}
+  if(back){O(col,0,-12,type===2?6:5,type===6?11:6);x.restore();return}
+  [-8,8].forEach(a=>{O('#33202a',a,-36,4,mood==='sad'?2.5:5);x.fillStyle='#fff';x.beginPath();x.arc(a+1.4,-38,1.6,0,7);x.fill()});
+  x.fillStyle='rgba(255,90,120,.45)';[-14,14].forEach(a=>{x.beginPath();x.ellipse(a,-28,4,2.5,0,0,7);x.fill()});
+  if(type===4)T('#ffb31f',-5,-30,5,-30,0,-23);
+  else{O('#33202a',0,-30,2.2,1.6);x.beginPath();mood==='sad'?x.arc(0,-22,4,3.7,5.7):x.arc(0,-29,4.5,.5,2.6);x.stroke()}
+  x.restore();
+ },
+ // 금발 머리에 빨간 모자 코트를 입은 여성
+ girl(x,cx,by,k,step,mood,back){
+  x.save();x.translate(cx,by);x.scale(k,k);x.lineWidth=1.8;x.strokeStyle='#33202a';x.lineJoin='round';
+  const O=(c,a,b,rx,ry=rx)=>{x.fillStyle=c;x.beginPath();x.ellipse(a,b,rx,ry,0,0,7);x.fill();x.stroke()};
+  [-1,1].forEach(i=>O('#6b4630',i*6,-4-Math.max(0,i*step)*6,5,6));
+  x.fillStyle='#d63a4a';x.beginPath();x.moveTo(-9,-38);x.lineTo(9,-38);x.lineTo(17,-9);x.lineTo(-17,-9);x.closePath();x.fill();x.stroke();
+  O('#f7d560',0,-47,17,18);
+  if(back)O('#d63a4a',0,-58,15,10);
+  else{O('#ffdcc0',0,-46,12,13);O('#d63a4a',0,-60,15,8);
+   [-5,5].forEach(a=>O('#2f6fb0',a,-47,2,mood==='sad'?1.5:3));x.beginPath();mood==='sad'?x.arc(0,-37,3,3.7,5.7):x.arc(0,-42,3.5,.5,2.6);x.stroke()}
+  x.restore();
+ },
+ // 시작·문제·정답 화면 상단 무대 (mood 'pick'은 고를 수 있는 캐릭터 모두)
+ portrait(mood){
+  const x=$('pt').getContext('2d');x.setTransform(4,0,0,4,0,0);
+  x.save();x.translate(0,-62);scenery(x,mood==='pick'?0:this.zone,0);x.restore();
+  if(mood==='pick'){PETS.forEach((p,i)=>this.pet(x,15+i*30,i===PET?66:72,i===PET?.75:.55,i,0,i===PET?'win':'happy'));return}
+  this.pet(x,90,74,1,PET,0,mood);
+  x.fillStyle='#33202a';x.font='22px sans-serif';x.fillText({think:'❓',win:'🎉',sad:'💦'}[mood],132,30);
+ },
+};
+
+// 옆에서 본 달리기 장면. 바닥 y=190, 주인공 x=40
+function drawSide(x,t,S){
+ x.setTransform(4,0,0,4,0,0);
+ const zone=Scene.zone,cave=zone===2,d=S.dist;
+ const R=(c,a,b,w,h)=>{x.fillStyle=c;x.fillRect(a,b,w,h)};
+ const P=(c,...v)=>{x.fillStyle=c;x.beginPath();x.moveTo(v[0],v[1]);for(let i=2;i<v.length;i+=2)x.lineTo(v[i],v[i+1]);x.closePath();x.fill()};
+ const C=(c,a,b,r)=>{x.fillStyle=c;x.beginPath();x.arc(a,b,r,0,7);x.fill()};
+ [['#6fb7ee','#9fd2f7','#cdeafd','#eef8ff'],['#4a3b7c','#a4578f','#f08a76','#ffd29a'],['#081a33','#0e2b4f','#154070','#1f5c92']][zone].forEach((c,i)=>R(c,0,i*48,180,49));
+ // 먼 산(느리게) → 가까운 나무(빠르게)
+ for(let i=0;i<4;i++){const a=i*80-(d*.15)%80;P(cave?'#1b4a75':'#b3cbe6',a-55,190,a,85+i%2*14,a+55,190);if(!cave)P('#fff',a-17,110+i%2*11,a,85+i%2*14,a+17,110+i%2*11)}
+ for(let i=0;i<6;i++){const a=i*44-(d*.45)%44;
+  if(cave){P('#4d9ac6',a-12,190,a,135,a+12,190);P('#9fdcf7',a-8,0,a+8,0,a,30+i%2*18)}
+  else{R('#6b4630',a-2,178,5,12);[0,1,2].forEach(n=>{const b=180-n*14,w=18-n*4;P(zone?'#1f4a55':'#2d7060',a-w,b,a,b-24,a+w,b);P('#fff',a-w*.4,b-14,a,b-24,a+w*.4,b-14)})}}
+ R(cave?'#6fb4dc':'#fff',0,190,180,50);R('#33202a',0,189,180,2);
+ for(let i=0;i<9;i++)R(cave?'#c9efff':'#cfe0f2',i*24-d%24,200+i%3*9,11,3);
+ // 마지막 구간: 지도를 든 해골
+ if(S.last){const a=62+S.hp*1.5;C('#f4f0dc',a,150,11);[-4,4].forEach(e=>C('#22303f',a+e,149,3));R('#f4f0dc',a-2,160,4,24);[165,171,177].forEach(b=>R('#f4f0dc',a-9,b,18,2));R('#f2d99a',a-24,163,16,14);R('#c8353f',a-18,168,4,4)}
+ x.lineWidth=1.5;x.strokeStyle='#33202a';
+ const E=(c,a,b,rx,ry)=>{x.fillStyle=c;x.beginPath();x.ellipse(a,b,rx,ry,0,0,7);x.fill();x.stroke()};
+ S.obs.forEach(o=>{
+  if(o.k===0){E('#8d94a6',o.x,182,10,9);R('#fff',o.x-6,174,12,3)}
+  else if(o.k===1){P('#7fd0f5',o.x-9,190,o.x-3,142,o.x+2,162,o.x+5,148,o.x+9,190);x.stroke()}
+  else{E('#9b5de5',o.x,181,10,9);[-4,4].forEach(e=>{E('#fff',o.x+e,178,3,3.5);C('#33202a',o.x+e-1,178,1.4)});R('#33202a',o.x-4,184,8,2)}
+ });
+ if(S.safe<=0||(t*12|0)%2)Scene.pet(x,40,190-S.y,.8,PET,S.y?0:Math.sin(t*18),S.safe>0?'sad':'happy');
+ if(S.fever)for(let i=0;i<6;i++)R('#ffe45c',(i*37+180-(t*160)%180)%180,60+i*19,18,2);
+ // 체력 막대
+ R('#33202a',8,8,164,14);R('#fff',10,10,160,10);R(S.hp>35?'#35c45a':'#ff4d5e',10,10,160*Math.max(0,S.hp)/100,10);
+ x.fillStyle=cave?'#fff':'#33202a';x.font='bold 9px sans-serif';x.fillText('❤ 체력',9,32);
+ if(S.first)x.fillText('점프! 두 번 누르면 2단 점프',38,48);
+}
+
+/* ===== 6. 학생 화면 ===== */
+async function student(sid){
+ let uid,session,me,G,board={};
+ app.innerHTML='<p>접속 중…</p>';
+ try{uid=await DB.login(false)}catch(e){app.innerHTML='<p>접속에 실패했어요. 새로고침해 주세요.</p>';return}
+ DB.watch(sid,d=>{
+  const first=!session; session=d?.meta;
+  if(!d){app.innerHTML='<p>없는 세션이에요. QR코드를 다시 찍어 주세요.</p>';return}
+  if(session.status==='open'){board=d.results||{};if($('rank'))$('rank').innerHTML=table(board)}
+  else if(!$('rank')){G=null;app.className='';app.innerHTML='<h1>교시가 종료됐어요</h1>'}
+  if(first&&session.status==='open')join();
+ });
+ function join(){
+  app.innerHTML=`<h1>회계 러너즈</h1><canvas id="pt" width="720" height="320"></canvas><div class="card"><p style="text-align:center;font-weight:800">점프로 장애물을 피하고 10구간을 달리자!</p></div><div class="pets">${PETS.map((p,i)=>`<button data-pet="${i}" class="${i===PET?'on':''}">${p[0]}</button>`).join('')}</div><input id="no" inputmode="numeric" maxlength="8" placeholder="학번"><input id="nm" maxlength="10" placeholder="이름"><button class="go" id="in">🏁 게임 시작</button>`;
+  Scene.portrait('pick');
+  app.querySelectorAll('[data-pet]').forEach(b=>b.onclick=()=>{PET=+b.dataset.pet;
+   app.querySelectorAll('[data-pet]').forEach(o=>o.className=o===b?'on':'');Scene.portrait('pick')});
+  $('in').onclick=async()=>{
+   me={studentNo:$('no').value.trim(),name:$('nm').value.trim()};
+   if(!me.studentNo||!me.name)return alert('학번과 이름을 입력하세요.');
+   try{await DB.put(sid,'players',uid,me);start()}catch(e){alert('입장할 수 없어요.')}
+  };
+ }
+ function start(){
+  const h=JSON.parse(localStorage.ar_history||'{}'), k='s'+session.stage;
+  G={i:0,score:0,streak:0,max:0,correct:0,hits:0,total:0,t:Date.now(),ids:[],h,k,
+     hist:h[k]||{lastIds:[],usedIds:[]}};
+  run();
+ }
+ // 중복 방지: 안 나온 문제 → 직전 판에 없던 문제 → 전체 순으로 추출
+ function pick(){
+  const all=Q[session.stage], free=all.filter(q=>!G.ids.includes(q.id));
+  if(all.every(q=>G.hist.usedIds.includes(q.id)))G.hist.usedIds=[];
+  const base=free.length?free:all;
+  let c=base.filter(q=>!G.hist.usedIds.includes(q.id));
+  if(!c.length)c=base.filter(q=>!G.hist.lastIds.includes(q.id));
+  if(!c.length)c=base;
+  const q=c[Math.random()*c.length|0];
+  G.ids.push(q.id);G.hist.usedIds.push(q.id);return q;
+ }
+ const hud=()=>`<div class="hud"><span>${Math.min(G.i+1,10)}/10</span><span id="sc">⭐${G.score}</span><span>${G.streak>=3?'🔥피버 ':''}콤보 ${G.streak}</span></div>`;
+ function screen(html){app.className=G.streak>=3?'fever':'';app.innerHTML=hud()+html}
+ // 자동 달리기: 체력이 0이 되면 문제
+ function run(){
+  Scene.zone=G.i<4?0:G.i<7?1:2;
+  screen(`<div id="track"><canvas id="cv" width="720" height="960"></canvas></div><button id="jump">⤴ 점프</button>`);
+  const cv=$('cv'),x=cv.getContext('2d'),fever=G.streak>=3,speed=fever?90:72;
+  const S={hp:100,y:0,safe:0,dist:G.i*500,obs:[],fever,last:G.i===9,first:G.i===0};
+  let vy=0,jumps=0,prev=0,next=60;
+  // 한 번 누르면 1단, 공중에서 한 번 더 누르면 2단 점프
+  const jump=()=>{if(jumps<2){vy=jumps?200:230;jumps++}};
+  $('jump').onpointerdown=e=>{e.preventDefault();jump()};
+  onkeydown=e=>{if(e.code==='Space'&&cv.isConnected){e.preventDefault();if(!e.repeat)jump()}};
+  const loop=t=>{
+   if(!G||!cv.isConnected)return;
+   const dt=prev?Math.min(.04,(t-prev)/1000):0;prev=t;
+   S.dist+=speed*dt;S.hp-=dt*100/7;S.safe-=dt;next-=speed*dt;
+   vy-=620*dt;S.y+=vy*dt;if(S.y<=0){S.y=0;vy=0;jumps=0}
+   if(next<=0){S.obs.push({x:195,k:Math.random()*3|0});next=110+Math.random()*60}
+   for(const o of S.obs){o.x-=speed*dt;
+    if(o.done||Math.abs(o.x-40)>=12||S.y>=(o.k===1?46:16))continue;
+    if(o.k===2&&vy<0&&S.y>4){o.done=o.dead=true;G.score+=50;vy=180;jumps=1}      // 몬스터 밟기 +50
+    else if(S.safe<=0){o.done=true;S.safe=1;S.hp-=25;G.score-=100;G.hits++}       // 충돌: 체력·점수 감소
+    $('sc').textContent='⭐'+G.score;
+   }
+   S.obs=S.obs.filter(o=>o.x>-20&&!o.dead);
+   drawSide(x,t/1000,S);
+   if(S.hp<=0){const n=G.hits;G.hits=0;return setTimeout(()=>G&&ask(0,n),350)}
+   requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+ }
+ // j=0은 구간 문제, j=1..n은 부딪힌 횟수만큼의 회복 문제
+ function ask(j,n){
+  const q=pick(),c=q.c[0]==='차변'?q.c:shuffle(q.c);
+  screen(`<canvas id="pt" width="720" height="320"></canvas><p style="text-align:center;font-weight:800">${j?`💊 회복 문제 ${j}/${n} (맞히면 +100)`:`구간 문제${n?` (뒤에 회복 문제 ${n}개)`:''}`}</p><div class="card"><h2 style="white-space:pre-line;font-size:20px">${esc(q.q)}</h2>${q.j?`<div class="entry" style="white-space:pre-line">${esc(q.j)}</div>`:''}</div>${c.map((v,i)=>`<button data-i="${i}">${esc(v)}</button>`).join('')}`);
+  Scene.portrait('think');
+  app.querySelectorAll('[data-i]').forEach(b=>{b.disabled=true;setTimeout(()=>b.disabled=false,700);
+   b.onclick=()=>{b.onclick=null;answer(q,c[b.dataset.i],j,n)}});
+ }
+ // 구간 문제: (100 + 콤보 최대 50) × 피버 2배 / 회복 문제: 깎인 만큼 +100
+ function answer(q,v,j,n){
+  const ok=v===q.a;G.total++;
+  if(ok){G.score+=j?100:(100+Math.min(50,G.streak*10))*(G.streak>=3?2:1);G.streak++;G.correct++;G.max=Math.max(G.max,G.streak)}
+  else G.streak=0;
+  screen(`<canvas id="pt" width="720" height="320"></canvas><div class="card" style="text-align:center"><h1>${ok?'정답! 🚀':'아쉬워요'}</h1>${ok?'':`<p>정답: <b>${esc(q.a)}</b></p><p>${esc(q.e||'')}</p>`}</div>`);
+  Scene.portrait(ok?'win':'sad');
+  setTimeout(()=>{if(!G)return;if(j<n)ask(j+1,n);else ++G.i<10?run():finish()},ok?700:2200);
+ }
+ async function finish(){
+  const timeMs=Date.now()-G.t;
+  // 시간 보너스: [만점 기준, 0점 기준] 초
+  const [fast,slow]={1:[110,200],2:[110,200],3:[110,200],4:[130,260],5:[170,380]}[session.stage];
+  const bonus=Math.round(500*Math.max(0,Math.min(1,(slow-timeMs/1000)/(slow-fast))));
+  G.h[G.k]={lastIds:G.ids,usedIds:G.hist.usedIds};localStorage.ar_history=JSON.stringify(G.h);
+  const r={...me,score:Math.max(0,G.score+bonus),timeMs,correct:G.correct,total:G.total,accuracy:Math.round(G.correct/G.total*100),maxCombo:G.max};
+  let note='기록이 등록됐어요.';
+  app.className='';app.innerHTML='<h1>도착!</h1><p style="text-align:center">기록을 등록하는 중이에요. 화면을 닫지 마세요.</p>';
+  try{await DB.put(sid,'results',uid,r);board={...board,[uid]:r}}
+  catch(e){note='이번 기록은 랭킹에 등록되지 않아요. (첫 완주만 등록, 마감 후 불가)'}
+  app.className='';
+  app.innerHTML=`<h1>도착! ${r.score}점</h1><canvas id="pt" width="720" height="320"></canvas><p>${r.correct}/${r.total} 정답, ${sec(timeMs)}, 시간 보너스 ${bonus}점</p><p>${note}</p><div class="card" id="rank">${table(board)}</div><button id="again">연습 한 판 더</button>`;
+  Scene.portrait('win');
+  $('again').onclick=start;
+ }
+}
+
+const sid=new URLSearchParams(location.search).get('session');
+sid?student(sid.replace(/[^A-Z0-9]/gi,'').toUpperCase()):teacher();
+</script>
+</body>
+</html>
