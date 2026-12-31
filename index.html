@@ -66,7 +66,7 @@ const FIREBASE_CONFIG = {
 };
 
 // 게임 속도 조절: 문제 사이 달리는 시간(초)과 장애물 1번에 깎이는 체력(최대 100)
-const RUN_SECONDS = 15;
+const RUN_SECONDS = 12;
 const HIT_DAMAGE = 10;
 
 /* ===== 2. 문제 ===== */
@@ -370,7 +370,11 @@ async function student(sid){
  }
  function start(){
   const h=JSON.parse(localStorage.ar_history||'{}'), k='s'+session.stage;
-  G={i:0,score:0,streak:0,max:0,correct:0,hits:0,total:0,t:Date.now(),ids:[],h,k,
+  G={i:0,score:0,streak:0,max:0,correct:0,total:0,
+     hitCount:0,            // 이번 구간에서 부딪힌 횟수
+     isRecoveryActive:false, // 지금 문제가 회복 문제인지
+     phase:'run',           // 'run' 달리기 / 'question' 문제 / 'feedback' 결과 표시
+     t:Date.now(),ids:[],h,k,
      hist:h[k]||{lastIds:[],usedIds:[]}};
   run();
  }
@@ -389,6 +393,7 @@ async function student(sid){
  function screen(html){app.className=G.streak>=3?'fever':'';app.innerHTML=hud()+html}
  // 자동 달리기: 체력이 0이 되면 문제
  function run(){
+  G.hitCount=0;G.isRecoveryActive=false;G.phase='run';
   Scene.zone=G.i<4?0:G.i<7?1:2;
   screen(`<div id="track"><canvas id="cv" width="720" height="960"></canvas></div><button id="jump">⤴ 점프</button>`);
   const cv=$('cv'),x=cv.getContext('2d'),fever=G.streak>=3,speed=fever?90:72;
@@ -407,32 +412,45 @@ async function student(sid){
    for(const o of S.obs){o.x-=speed*dt;
     if(o.done||Math.abs(o.x-40)>=12||S.y>=(o.k===1?46:16))continue;
     if(o.k===2&&vy<0&&S.y>4){o.done=o.dead=true;G.score+=50;vy=180;jumps=1}      // 몬스터 밟기 +50
-    else if(S.safe<=0){o.done=true;S.safe=1;S.hp-=HIT_DAMAGE;G.score-=100;G.hits++}       // 충돌: 체력·점수 감소
+    else if(S.safe<=0){o.done=true;S.safe=1;S.hp-=HIT_DAMAGE;G.score-=100;G.hitCount++}       // 충돌: 체력·점수 감소
     $('sc').textContent='⭐'+G.score;
    }
    S.obs=S.obs.filter(o=>o.x>-20&&!o.dead);
    drawSide(x,t/1000,S);
-   if(S.hp<=0){const n=G.hits;G.hits=0;return setTimeout(()=>G&&ask(0,n),350)}
+   if(S.hp<=0){G.phase='question';return setTimeout(()=>G&&ask(),350)}
    requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
  }
- // j=0은 구간 문제, j=1..n은 부딪힌 횟수만큼의 회복 문제
- function ask(j,n){
-  const q=pick(),c=q.c[0]==='차변'?q.c:shuffle(q.c);
-  screen(`<canvas id="pt" width="720" height="320"></canvas><p style="text-align:center;font-weight:800">${j?`💊 회복 문제 ${j}/${n} (맞히면 +100)`:`구간 문제${n?` (뒤에 회복 문제 ${n}개)`:''}`}</p><div class="card"><h2 style="white-space:pre-line;font-size:20px">${esc(q.q)}</h2>${q.j?`<div class="entry" style="white-space:pre-line">${esc(q.j)}</div>`:''}</div>${c.map((v,i)=>`<button data-i="${i}">${esc(v)}</button>`).join('')}`);
+ // 구간 문제 1개, 부딪혔다면 이어서 회복 문제 딱 1개
+ function ask(){
+  G.phase='question';
+  const recovery=G.isRecoveryActive, q=pick(), c=q.c[0]==='차변'?q.c:shuffle(q.c);
+  const title=recovery?`💊 체력 회복 문제 (맞히면 +${G.hitCount*100}점)`:'구간 문제';
+  screen(`<canvas id="pt" width="720" height="320"></canvas><p style="text-align:center;font-weight:800">${title}</p><div class="card"><h2 style="white-space:pre-line;font-size:20px">${esc(q.q)}</h2>${q.j?`<div class="entry" style="white-space:pre-line">${esc(q.j)}</div>`:''}</div>${c.map((v,i)=>`<button data-i="${i}">${esc(v)}</button>`).join('')}`);
   Scene.portrait('think');
   app.querySelectorAll('[data-i]').forEach(b=>{b.disabled=true;setTimeout(()=>b.disabled=false,700);
-   b.onclick=()=>{b.onclick=null;answer(q,c[b.dataset.i],j,n)}});
+   b.onclick=()=>answer(q,c[b.dataset.i])});
  }
- // 구간 문제: (100 + 콤보 최대 50) × 피버 2배 / 회복 문제: 깎인 만큼 +100
- function answer(q,v,j,n){
-  const ok=v===q.a;G.total++;
-  if(ok){G.score+=j?100:(100+Math.min(50,G.streak*10))*(G.streak>=3?2:1);G.streak++;G.correct++;G.max=Math.max(G.max,G.streak)}
+ // 구간 문제: (100 + 콤보 최대 50) × 피버 2배 / 회복 문제: 부딪혀서 깎인 점수만큼
+ function answer(q,v){
+  if(G.phase!=='question')return; // 중복 처리 방지
+  G.phase='feedback';
+  const recovery=G.isRecoveryActive, noHit=!recovery&&G.hitCount===0, ok=v===q.a;
+  G.total++;
+  if(ok){G.score+=recovery?G.hitCount*100:(100+Math.min(50,G.streak*10))*(G.streak>=3?2:1);G.streak++;G.correct++;G.max=Math.max(G.max,G.streak)}
   else G.streak=0;
-  screen(`<canvas id="pt" width="720" height="320"></canvas><div class="card" style="text-align:center"><h1>${ok?'정답! 🚀':'아쉬워요'}</h1>${ok?'':`<p>정답: <b>${esc(q.a)}</b></p><p>${esc(q.e||'')}</p>`}</div>`);
+  const msg=!ok?`<p>정답: <b>${esc(q.a)}</b></p><p>${esc(q.e||'')}</p>`
+   :noHit?'<p>🔋 체력 완충! 바로 출발해요</p><div class="bar"><i style="width:100%"></i></div>'
+   :recovery?'<p>💖 깎인 점수를 되찾았어요</p>':'';
+  screen(`<canvas id="pt" width="720" height="320"></canvas><div class="card" style="text-align:center"><h1>${ok?'정답! 🚀':'아쉬워요'}</h1>${msg}</div>`);
   Scene.portrait(ok?'win':'sad');
-  setTimeout(()=>{if(!G)return;if(j<n)ask(j+1,n);else ++G.i<10?run():finish()},ok?700:2200);
+  setTimeout(()=>{
+   if(!G)return;
+   if(!recovery&&G.hitCount>0){G.isRecoveryActive=true;return ask()} // 회복 문제 1개
+   G.isRecoveryActive=false;G.hitCount=0;
+   ++G.i<10?run():finish();
+  },ok?900:2200);
  }
  async function finish(){
   const timeMs=Date.now()-G.t;
